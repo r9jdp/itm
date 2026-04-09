@@ -1,0 +1,470 @@
+\documentclass[10pt,conference]{IEEEtran}
+
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{graphicx}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{url}
+\usepackage[hidelinks]{hyperref}
+\usepackage{enumitem}
+\usepackage{float}
+
+\setlist[itemize]{leftmargin=1.3em}
+\setlist[enumerate]{leftmargin=1.5em}
+
+\begin{document}
+
+\twocolumn[
+\begin{@twocolumnfalse}
+\begin{flushleft}
+{\LARGE \textbf{Transformer-Based Resume Screening and Job Matching System Using Semantic Embeddings and Retrieval-Based Ranking}\par}
+\vspace{0.5em}
+{\normalsize \textbf{Author:} [Your Name]\par}
+{\normalsize \textbf{Department:} [Your Department, Institute Name]\par}
+{\normalsize \textbf{Email:} [your-email@example.com]\par}
+{\normalsize \textbf{Course / Project:} Honors ITM Mini Project\par}
+\vspace{0.75em}
+\end{flushleft}
+
+\begin{abstract}
+Automated resume screening and job matching have become increasingly important because modern recruitment pipelines frequently involve large applicant pools, heterogeneous resume formats, and the need for faster shortlisting. Traditional keyword-based filtering systems are efficient but often fail to capture semantic similarity between a candidate profile and a job requirement, especially when equivalent skills are expressed using different lexical forms. This paper presents a Transformer-Based Resume Screening and Job Matching System that combines practical document processing, classical information retrieval, and modern semantic embedding methods for candidate-job retrieval. The implemented system first acquires engineering resumes in PDF format and a large collection of U.S. technology job postings. Resume text is extracted from PDF documents using PyMuPDF, normalized through a lightweight text-cleaning pipeline, and then matched against job descriptions using two approaches: a TF-IDF cosine-similarity baseline and a transformer-based semantic retrieval model built with \texttt{BAAI/bge-large-en-v1.5} through the Sentence-Transformers framework. The transformer stage encodes job descriptions and held-out resumes into dense vector representations and performs similarity-based ranking to produce top-k job matches for each resume.
+
+The notebook implementation evaluates the retrieval pipeline on 24 held-out resumes against 22,000 job descriptions and reports \texttt{Hits@1 = 41.67\%}, \texttt{Hits@3 = 58.33\%}, \texttt{Hits@5 = 62.50\%}, with an average top-1 cosine similarity of \texttt{0.7612}. In addition to these quantitative results, the observed sample matches indicate that the semantic embedding model retrieves role-relevant jobs such as electrical engineering, quality assurance, engineering management, and imaging engineering positions for corresponding resume profiles. The paper also discusses implementation details, dataset preparation, evaluation design, limitations of weak-label validation, privacy and fairness concerns in AI recruitment, and concrete extensions for building a production-grade explainable talent-matching platform. The study demonstrates that transformer-based semantic retrieval is a strong practical direction for resume screening systems, while also highlighting that robust deployment requires better supervision, fairness auditing, explainability, and human oversight.
+\end{abstract}
+
+\vspace{0.5em}
+\noindent \textbf{Keywords:} Resume screening, job matching, transformer, semantic search, information retrieval, Sentence-Transformers, BGE, candidate ranking, recruitment analytics, natural language processing
+\vspace{1em}
+\end{@twocolumnfalse}
+]
+
+\section{Introduction}
+
+Recruitment is fundamentally an information matching problem. Employers describe required skills, experience, qualifications, domain knowledge, and role expectations in job descriptions, while candidates communicate their capabilities through resumes and supporting documents. In theory, the recruitment process should identify the strongest alignment between job requirements and candidate profiles. In practice, this alignment is difficult to measure because resumes and job posts are unstructured, noisy, inconsistent, and highly variable in writing style.
+
+Conventional screening systems often depend on exact keyword overlap. Although such systems are computationally efficient, they are brittle in real-world use. A candidate may describe ``embedded systems design'' while a job description asks for ``firmware engineering.'' A resume may highlight ``test automation'' while the posting uses ``quality assurance engineering.'' Human reviewers can recognize such semantic similarity, but simple lexical filters frequently cannot. This mismatch motivates the use of transformer-based language models that can represent meaning beyond surface-level words.
+
+The notebook associated with this project addresses the problem by building an end-to-end resume-to-job retrieval pipeline. It starts with PDF engineering resumes and a technology job dataset, converts documents into machine-readable text, applies preprocessing, constructs a TF-IDF baseline, and then implements transformer-based semantic retrieval using a large embedding model. Finally, it evaluates ranked matches using a top-k hit-based heuristic and visualizes the outcome.
+
+This work is meaningful for three reasons. First, it frames recruitment as a semantic retrieval task rather than a pure classification task. Second, it demonstrates how modern transformer embeddings can be applied in a practical notebook workflow with commonly used Python tools. Third, it exposes the methodological gaps that must be addressed before such systems can be responsibly deployed in real hiring pipelines.
+
+The main contributions of this project are:
+\begin{enumerate}
+\item An end-to-end implementation for extracting and cleaning resume text from PDF documents and matching it against job descriptions.
+\item A two-stage comparative design consisting of a classical TF-IDF baseline and a transformer-based semantic retrieval model.
+\item A ranked retrieval pipeline that returns the top-\textit{k} job matches for each resume.
+\item An empirical evaluation based on held-out resumes, similarity analysis, and top-k hit rates.
+\item A research-oriented discussion of limitations, fairness, privacy, explainability, and future improvements for AI-assisted recruitment.
+\end{enumerate}
+
+\section{Background and Related Work}
+
+\subsection{Transformers in NLP}
+
+The transformer architecture introduced by Vaswani \textit{et al.} replaced recurrence and convolution with self-attention, enabling highly parallel sequence modeling and stronger representation learning for language tasks~\cite{vaswani2017attention}. This architecture became the foundation for a large family of pretrained language models and embedding systems used across retrieval, classification, summarization, and generation tasks.
+
+\subsection{BERT and Bidirectional Contextual Representations}
+
+BERT demonstrated that deep bidirectional pretraining over large unlabeled corpora can generate transferable language representations that substantially improve downstream NLP performance~\cite{devlin2018bert}. BERT-style encoders are particularly relevant to resume screening because resumes and job descriptions contain contextual cues whose meaning depends on surrounding language.
+
+\subsection{Sentence Embeddings and Semantic Search}
+
+While BERT is powerful, directly comparing every resume-job pair with cross-input encoding is computationally expensive for large-scale search. Sentence-BERT addressed this issue by using siamese and triplet structures to derive embeddings that can be compared efficiently with cosine similarity~\cite{reimers2019sentencebert}. This is important for candidate screening because recruitment often requires retrieval over thousands or millions of documents, not only pairwise scoring of one candidate at a time.
+
+\subsection{Text Embedding Evaluation}
+
+Muennighoff \textit{et al.} introduced the Massive Text Embedding Benchmark (MTEB) to evaluate embedding models across multiple task families, demonstrating that text embedding quality should be assessed beyond a single benchmark or task type~\cite{muennighoff2022mteb}. This broader view matters in recruitment because a useful talent-matching model must support retrieval, semantic similarity, clustering, and classification-like behavior under real-world language variability.
+
+\subsection{BGE Embeddings}
+
+The notebook uses \texttt{BAAI/bge-large-en-v1.5}, a large English embedding model from the BGE family. The model card reports a 1024-dimensional embedding size, 512-token sequence length, and strong MTEB retrieval performance, while the broader BGE/C-Pack work describes a family of embedding resources that achieve state-of-the-art benchmark results~\cite{xiao2023cpack,bgecard}. These properties make the model a practical choice for semantic retrieval tasks like resume-job matching.
+
+\subsection{AI in Recruitment}
+
+AI-based recruitment systems promise scalability and consistency, but they also raise concerns around fairness, proxy discrimination, privacy, transparency, and accountability. Recent literature on fairness in AI-driven recruitment emphasizes that biased historical data, weak labels, and opaque ranking systems can amplify inequity if not carefully audited and controlled~\cite{mujtaba2024fairness}. Therefore, any technically successful matching system must also be evaluated from an ethical and socio-technical perspective.
+
+\section{Problem Statement}
+
+The specific problem addressed in this project is: given a resume and a large collection of job descriptions, automatically retrieve and rank the most relevant jobs based on the semantic similarity between candidate qualifications and role requirements.
+
+This problem includes several practical sub-problems:
+\begin{enumerate}
+\item Resumes exist as PDFs and must first be converted into text.
+\item Resume and job documents contain noisy formatting, inconsistent capitalization, punctuation artifacts, and non-uniform terminology.
+\item Lexical keyword overlap is insufficient because equivalent skills may be expressed in different language.
+\item Recruitment data rarely comes with perfectly labeled ground-truth pairs between resumes and jobs.
+\item Any automated matching system must remain understandable, fair, and safe enough for human-in-the-loop use.
+\end{enumerate}
+
+The objectives of this research are to implement a reproducible resume-job matching pipeline, compare lexical matching with semantic embedding retrieval, measure top-k retrieval quality on held-out resumes, analyze observed notebook results, and discuss how such a system can be improved into a stronger research or production framework.
+
+\section{Dataset Description}
+
+\subsection{Resume Dataset}
+
+The notebook downloads the Kaggle Resume Dataset by Snehaan Bhawal~\cite{kaggle_resume}. According to the dataset page, it contains more than 2400 resumes in both string and PDF forms across multiple categories such as HR, IT, Engineering, Finance, Healthcare, Banking, and others. The notebook specifically selects the \texttt{ENGINEERING} folder and processes resume PDFs from that category only:
+
+\begin{verbatim}
+path_to_engineering_resume = os.path.join(
+    path, "data", "data", "ENGINEERING"
+)
+\end{verbatim}
+
+This indicates that the experimental corpus is the engineering subset rather than the entire resume collection. The notebook does not print the exact engineering resume count explicitly. However, because the later transformer experiment evaluates 24 test resumes using \texttt{train\_test\_split(..., test\_size=0.2)}, the working engineering subset is approximately 120 resumes if the split followed the expected rounding for an 80/20 partition. This subset size is therefore an inference from notebook behavior, not a directly printed count.
+
+\subsection{Job Dataset}
+
+The notebook also downloads the Kaggle U.S. Technology Jobs on Dice.com dataset by PromptCloud~\cite{kaggle_dice}. The saved dataframe metadata shown in the notebook indicates that the loaded CSV contains 22,000 job records. Important fields include \texttt{jobdescription}, \texttt{jobtitle}, \texttt{company}, \texttt{joblocation\_address}, \texttt{employmenttype\_jobstatus}, \texttt{skills}, and \texttt{uniq\_id}.
+
+The notebook reads:
+\begin{verbatim}
+job_df = pd.read_csv(
+    os.path.join(path2, 'dice_com-job_us_sample.csv')
+)
+\end{verbatim}
+
+The output preview confirms a large and diverse set of technology roles such as automation test engineer, information security engineer, business solutions architect, Java developer, and DevOps engineer.
+
+\subsection{Data Characteristics}
+
+The two datasets differ significantly in structure. Resume data is semi-structured, often containing headings, bullet lists, career summaries, education sections, and project descriptions. Job postings are long-form descriptions with corporate language, role summaries, requirements, and skill lists. Both datasets are noisy in different ways: resumes may have PDF extraction artifacts, while job descriptions may contain HTML remnants, crawl noise, or repetitive recruitment text. These characteristics justify a semantic retrieval approach instead of a purely keyword-based one.
+
+\section{System Architecture}
+
+The proposed system follows a retrieval-oriented architecture:
+
+\begin{verbatim}
+Engineering Resume PDFs
+    -> PDF Text Extraction (PyMuPDF)
+    -> Text Cleaning / Normalization
+    -> Resume Corpus
+
+Dice Job CSV
+    -> Job Description Selection
+    -> Text Cleaning / Normalization
+    -> Job Corpus
+
+Branch 1: TF-IDF Baseline
+    -> Sparse Vectorization
+    -> Cosine Similarity
+    -> Top-1 Best Match per Resume
+
+Branch 2: Transformer Retrieval
+    -> SentenceTransformer(BGE Large v1.5)
+    -> Dense Embeddings
+    -> Cosine Similarity Matrix
+    -> Top-5 Ranked Jobs per Resume
+    -> Hits@K + Similarity Analysis
+\end{verbatim}
+
+This architecture is practical because it separates document ingestion, text normalization, baseline lexical matching, semantic embedding retrieval, and evaluation.
+
+\section{Methodology}
+
+\subsection{Resume Text Extraction from PDF}
+
+The notebook installs \texttt{pymupdf} and uses the \texttt{fitz} interface to open each PDF in the engineering resume folder. For every page in a document, the extracted text is appended into a single string and stored along with the original file name:
+
+\begin{verbatim}
+with fitz.open(file_path) as doc:
+    text = ""
+    for page in doc:
+        text += page.get_text()
+\end{verbatim}
+
+Each resume is saved as a dictionary containing \texttt{filename} and \texttt{text}. These records are then converted into a Pandas dataframe named \texttt{engineering\_resumes\_df}. This stage is essential because resumes are originally stored as PDFs, which are not directly suitable for vectorization or embedding.
+
+\subsection{Text Preprocessing}
+
+The notebook defines a lightweight \texttt{clean\_text()} function:
+
+\begin{verbatim}
+def clean_text(text):
+    text = re.sub(r'\s+', ' ', text)
+    text = re.sub(r'[^\w\s]', '', text)
+    text = text.lower().strip()
+    return text
+\end{verbatim}
+
+This preprocessing collapses repeated whitespace into single spaces, removes punctuation and special characters, and converts text to lowercase. The cleaned version of each resume is stored in \texttt{engineering\_resumes\_df['clean\_text']}. Job descriptions are normalized using the same function so that both corpora occupy a comparable textual space.
+
+\subsection{TF-IDF Baseline}
+
+Before using a transformer, the notebook constructs a classical lexical baseline using \texttt{TfidfVectorizer(stop\_words='english')}. Given a term $t$ in document $d$, TF-IDF can be expressed as:
+\begin{equation}
+\text{TF-IDF}(t,d)=\text{TF}(t,d)\times \log\left(\frac{N}{DF(t)}\right)
+\end{equation}
+where $\text{TF}(t,d)$ is the term frequency of token $t$ in document $d$, $DF(t)$ is the number of documents containing $t$, and $N$ is the total number of documents.
+
+The notebook combines resume text and job descriptions into one corpus to learn a shared vocabulary:
+\begin{verbatim}
+combined_texts = resume_texts + job_texts
+tfidf_matrix = tfidf.fit_transform(combined_texts)
+\end{verbatim}
+
+Then it splits the sparse matrix back into resume and job matrices. Cosine similarity is computed as:
+\begin{equation}
+\text{cosine}(x,y)=\frac{x \cdot y}{\|x\| \|y\|}
+\end{equation}
+
+The code retrieves the single most similar job for each resume:
+\begin{verbatim}
+best_job_indices = np.argmax(similarity_matrix, axis=1)
+best_scores = np.max(similarity_matrix, axis=1)
+\end{verbatim}
+
+This baseline is useful because it provides a simple reference point. It is easy to implement and fast to compute, but it depends strongly on exact word overlap and cannot reliably capture synonymy, paraphrase, or deeper contextual similarity.
+
+\subsection{Transformer-Based Semantic Retrieval}
+
+The core semantic model is loaded as:
+\begin{verbatim}
+model = SentenceTransformer('BAAI/bge-large-en-v1.5')
+\end{verbatim}
+
+This model is used through the Sentence-Transformers interface. The notebook applies it in an embedding retrieval configuration:
+\begin{enumerate}
+\item Encode all job descriptions into dense vectors.
+\item Encode held-out test resumes into dense vectors.
+\item Compute cosine similarity between resume embeddings and job embeddings.
+\item Retrieve the top-$k$ jobs for each resume.
+\end{enumerate}
+
+The relevant code is:
+\begin{verbatim}
+job_embeddings = model.encode(job_descriptions,
+    convert_to_tensor=True, show_progress_bar=True)
+test_resume_embeddings = model.encode(test_resume_texts,
+    convert_to_tensor=True, show_progress_bar=True)
+cosine_scores = util.cos_sim(
+    test_resume_embeddings, job_embeddings)
+top_scores_tensor, top_indices_tensor = torch.topk(
+    cosine_scores, k=top_k, dim=1)
+\end{verbatim}
+
+This design turns the task into dense retrieval. Instead of matching documents only through overlapping tokens, the model maps semantically related text into nearby vector spaces.
+
+\subsection{Train-Test Split}
+
+The notebook creates a held-out test set using:
+\begin{verbatim}
+resume_train_df, resume_test_df = train_test_split(
+    engineering_resumes_df, test_size=0.2,
+    random_state=42
+)
+\end{verbatim}
+
+Important observations are that the model is not fine-tuned on the resume dataset, the split is used only to separate resumes for evaluation, and job descriptions are encoded as the retrieval pool for all test resumes. The experiment is therefore best described as zero-shot semantic retrieval using pretrained embeddings.
+
+\subsection{Ranking and Top-k Retrieval}
+
+The notebook sets \texttt{top\_k = 5}. For every test resume, the system retrieves the five most similar job postings. A result dataframe is then created with \texttt{Resume\_Filename}, \texttt{Rank}, \texttt{Matched\_Job\_Title}, and \texttt{Similarity\_Score}. This ranking-oriented design is realistic for recruitment because screening rarely needs only one answer.
+
+\subsection{Evaluation Method}
+
+Because the notebook does not include gold-standard labeled job matches for every resume, it implements a weak-label proxy metric based on resume titles. The code extracts keywords from the first line of resume text:
+\begin{verbatim}
+resume_title = resume_row.text.split('\n')[0]
+\end{verbatim}
+
+A small stopword list removes words such as \texttt{sr}, \texttt{senior}, \texttt{junior}, \texttt{lead}, \texttt{staff}, \texttt{intern}, and \texttt{technician}. Then the function keeps up to the first two meaningful words from the title and checks whether any of those keywords appear in retrieved job titles.
+
+The hit function is:
+\begin{equation}
+\text{Hits@K}=
+\begin{cases}
+1, & \text{if at least one relevant title appears in top-K} \\
+0, & \text{otherwise}
+\end{cases}
+\end{equation}
+
+The notebook reports \texttt{Hits@1}, \texttt{Hits@3}, \texttt{Hits@5}, and the average top-1 similarity score. This evaluation is useful for preliminary analysis, but it is not equivalent to human-annotated relevance judgments.
+
+\section{Implementation Details from the Notebook}
+
+\subsection{Execution Environment Clues}
+
+The saved notebook outputs indicate that the code was executed in a cloud environment consistent with Google Colab or a Kaggle-backed runtime:
+\begin{itemize}
+\item Resume dataset path: \texttt{/root/.cache/kagglehub/datasets/snehaanbhawal/resume-dataset/versions/1}
+\item Job dataset path: \texttt{/kaggle/input/us-technology-jobs-on-dicecom}
+\end{itemize}
+
+The notebook installs required packages inline:
+\begin{verbatim}
+!pip install -q pymupdf
+!pip install -q sentence-transformers
+\end{verbatim}
+
+The model download log shows that \texttt{model.safetensors} for the embedding model is approximately 1.34 GB, which is consistent with a large transformer embedding model.
+
+\subsection{Libraries Used}
+
+The implementation relies on the following stack: \texttt{kagglehub}, \texttt{os}, \texttt{re}, \texttt{fitz}/PyMuPDF, \texttt{pandas}, \texttt{numpy}, \texttt{scikit-learn}, \texttt{sentence-transformers}, \texttt{torch}, and \texttt{matplotlib}.
+
+\subsection{Notebook Cell Traceability}
+
+The notebook workflow can be traced cell-by-cell, from dataset download and PDF extraction to TF-IDF matching, transformer retrieval, evaluation, and plotting. This traceability is helpful for reproducibility and demonstrates that the paper narrative directly follows the notebook implementation rather than being a disconnected theoretical write-up.
+
+\section{Experimental Setup}
+
+The observed experiment setup is summarized in Table~\ref{tab:setup}.
+
+\begin{table}[H]
+\caption{Experimental Setup}
+\label{tab:setup}
+\centering
+\begin{tabular}{>{\raggedright\arraybackslash}p{0.34\columnwidth} p{0.56\columnwidth}}
+\toprule
+\textbf{Item} & \textbf{Value / Configuration} \\
+\midrule
+Resume domain & Engineering resumes from Kaggle resume dataset \\
+Job pool & Dice technology jobs dataset \\
+Job descriptions encoded & 22,000 \\
+Test resumes evaluated & 24 \\
+Baseline & TF-IDF + cosine similarity \\
+Transformer model & \texttt{BAAI/bge-large-en-v1.5} \\
+Embedding interface & Sentence-Transformers \\
+Similarity function & Cosine similarity \\
+Ranking depth & Top-5 \\
+Split & 80/20 with \texttt{random\_state=42} \\
+Evaluation & Hits@1, Hits@3, Hits@5, average top-1 similarity \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+One detail worth noting is that the BGE model card recommends an instruction string for retrieval queries: \texttt{Represent this sentence for searching relevant passages:}. The notebook does not prepend this instruction before encoding resume texts. That does not invalidate the experiment, but it represents an opportunity for improvement because instruction-tuned embedding models often perform better when used as intended by the model provider~\cite{bgecard}.
+
+\section{Results}
+
+\subsection{Observed Quantitative Results}
+
+The notebook explicitly prints the evaluation summary shown in Table~\ref{tab:metrics}.
+
+\begin{table}[H]
+\caption{Observed Evaluation Results}
+\label{tab:metrics}
+\centering
+\begin{tabular}{ll}
+\toprule
+\textbf{Metric} & \textbf{Value} \\
+\midrule
+Hits@1 & 41.67\% \\
+Hits@3 & 58.33\% \\
+Hits@5 & 62.50\% \\
+Average Top-1 Similarity Score & 0.7612 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+These values show a consistent increase from top-1 to top-5. This means that while the most highly ranked job is not always an obvious title match, relevant jobs increasingly appear within the short ranked list.
+
+\subsection{Sample TF-IDF Matches}
+
+The notebook displays several top TF-IDF examples after sorting by similarity score, including Software Application/Database Developer, Quality Assurance Analyst, Lead Test Engineer, GIS Analyst, Electrical Engineer, Maximo Developer, Project Manager (Aircraft Design), Field Service Imaging Engineer Level 3, and SCOM Administrator. Their similarity scores range from approximately 0.327 to 0.425. These examples show that the baseline can capture some meaningful lexical overlap, but several pairings are only partially aligned.
+
+\subsection{Sample Transformer Matches}
+
+The notebook also shows top-ranked transformer matches for held-out resumes. Observed examples include Senior Electrical Engineer (Board Design), Engineering Manager, Quality Assurance Engineer, Cable Installer II, Senior Controls Engineer-Technical Lead, Composite Manufacturing Engineer, Director of Engineering, and Field Service Imaging Engineer Level 3. These results appear more semantically coherent for role-centered matching, with similarity scores around 0.697 to 0.775.
+
+\subsection{Visual Output}
+
+The notebook produces a two-panel plot containing a histogram of top-1 transformer similarity scores and a bar chart for Hits@1, Hits@3, and Hits@5. The extracted image from the notebook is shown in Fig.~\ref{fig:results}.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\columnwidth]{resume_matching_results_from_notebook.png}
+\caption{Similarity score distribution and Hits@K plot extracted from the notebook.}
+\label{fig:results}
+\end{figure}
+
+\subsection{Interpretation of the Results}
+
+The numerical and qualitative evidence suggests that the semantic embedding model retrieves plausible job matches for many resumes without any task-specific fine-tuning. The rise from 41.67\% at top-1 to 62.50\% at top-5 suggests that the model is better at shortlist generation than exact first-rank prediction. The average top-1 similarity of 0.7612 indicates dense semantic closeness in the embedding space for the retrieved pairs.
+
+\section{Discussion}
+
+\subsection{Why the Transformer Approach Works Better}
+
+A TF-IDF system only understands words as weighted lexical units. If a resume says ``automation scripting'' and the job says ``QA test engineering,'' the overlap may be low even when the role fit is strong. Dense transformer embeddings are designed to encode contextual semantics, enabling retrieval based on meaning rather than exact wording alone.
+
+\subsection{Why the Results Are Still Imperfect}
+
+Even with a strong embedding model, perfect matching is unrealistic in this setup because the model was not fine-tuned on labeled recruitment pairs, the engineering resume subset is compared against a very large and broad technology job pool, the evaluation uses title keyword overlap rather than human relevance judgments, and resume suitability involves more than semantic similarity, including location, experience level, salary, domain constraints, work authorization, and recency.
+
+\subsection{Research Value of the Baseline}
+
+Including the TF-IDF baseline is methodologically important. It shows that classical retrieval still provides a meaningful benchmark, semantic retrieval should be justified relative to a simpler baseline, some resumes are easy enough that lexical matching already works, and the main value of the transformer model is in difficult semantic cases.
+
+\section{Limitations and Threats to Validity}
+
+This project is strong as a proof-of-concept, but several research limitations must be acknowledged.
+
+\subsection{Weak Supervision}
+
+The notebook does not use ground-truth labeled resume-job pairs. Instead, it approximates relevance by checking whether keywords from the first line of the resume appear in retrieved job titles. This is a useful proxy for exploratory work, but it can produce both false positives and false negatives.
+
+\subsection{Title Extraction Assumption}
+
+The first line of a resume is assumed to represent the candidate's title. That is often true, but not always. Some resumes begin with names, contact headers, or generic summaries.
+
+\subsection{Other Limitations}
+
+Only engineering resumes are used, while the job pool contains a wide variety of technology roles. The embedding model is used out of the box without domain-specific fine-tuning. The system relies entirely on text similarity and does not explicitly encode years of experience, education level, certifications, location preference, seniority, salary constraints, notice period, or visa constraints. In addition, the BGE model card reports a 512-token sequence length, meaning that long resumes or job descriptions may lose information through truncation.
+
+\section{Ethical, Privacy, and Fairness Considerations}
+
+AI-based recruitment systems must be treated carefully because they operate in high-impact decision environments. Even an accurate semantic retrieval system can cause harm if it encodes historical bias, proxies for protected attributes, or opaque ranking logic.
+
+If the underlying resume corpus or job descriptions reflect biased labor-market patterns, the model may inherit and reproduce those patterns. Even if protected attributes such as gender, race, or age are removed, other textual cues can still act as proxies. Resumes also contain personally identifiable information, employment histories, educational data, and sometimes phone numbers or addresses. Therefore, systems should minimize collected data, anonymize where possible, and protect storage and access. A ranking system should also explain why a candidate and a job were matched, using interpretable signals such as matched skills, domain overlap, education alignment, experience similarity, and missing requirements. Automated matching should support decision-making, not fully replace it. Human review remains essential for fairness, compliance, and contextual judgment.
+
+\section{Future Work}
+
+This notebook can be extended into a much stronger research system or production prototype.
+
+The most important improvement is to create labeled relevance pairs between resumes and jobs, or at least recruiter-validated top-k judgments. This would allow proper retrieval metrics such as Precision@K, Recall@K, Mean Reciprocal Rank, and Normalized Discounted Cumulative Gain. Because the BGE model family supports instruction-style retrieval usage, resumes and job queries should also be encoded using the recommended instruction format. A strong practical architecture would combine dense retrieval for candidate generation with a cross-encoder reranker for higher precision. The system can also be improved by extracting structured entities such as skills, tools, programming languages, certifications, job titles, years of experience, degrees, and industries, and combining them with semantic text embeddings in a hybrid scoring function.
+
+Any serious deployment should further include fairness auditing, bias evaluation, proxy detection, explainability reporting, audit logs, and human override mechanisms. Future versions may also support multilingual resumes, non-engineering sectors, domain-specific taxonomies, and geographic or regulatory constraints.
+
+\section{Conclusion}
+
+This paper presented a detailed study of a transformer-based resume screening and job matching system implemented in the notebook \texttt{honors\_ITM\_miniproject .ipynb}. The pipeline begins with PDF-based engineering resumes and a large collection of technology job descriptions, then performs text extraction, normalization, baseline lexical matching, transformer-based semantic retrieval, top-k ranking, and evaluation.
+
+The observed notebook results show that the semantic model is capable of producing practically useful shortlist-style retrieval behavior, with Hits@1 = 41.67\%, Hits@3 = 58.33\%, Hits@5 = 62.50\%, and an average top-1 similarity score of 0.7612 on held-out resumes. Qualitative examples further suggest that the transformer model retrieves job roles that are meaningfully aligned with candidate profiles across electrical engineering, quality assurance, engineering leadership, and related technology functions.
+
+At the same time, the study also makes clear that research-grade or production-grade recruitment AI cannot depend on semantic similarity alone. Better labels, domain fine-tuning, hybrid retrieval, structured feature extraction, explainability, privacy controls, and fairness auditing are necessary for reliable deployment. Therefore, the project should be viewed as a successful and instructive proof-of-concept demonstrating the value of transformer-based semantic retrieval for recruitment, while also identifying the next steps required to transform it into a robust, trustworthy, and ethically responsible hiring-support system.
+
+\begin{thebibliography}{99}
+
+\bibitem{vaswani2017attention}
+A. Vaswani, N. Shazeer, N. Parmar, J. Uszkoreit, L. Jones, A. N. Gomez, L. Kaiser, and I. Polosukhin, ``Attention Is All You Need,'' \textit{arXiv preprint arXiv:1706.03762}, 2017. [Online]. Available: \url{https://arxiv.org/abs/1706.03762}
+
+\bibitem{devlin2018bert}
+J. Devlin, M.-W. Chang, K. Lee, and K. Toutanova, ``BERT: Pre-training of Deep Bidirectional Transformers for Language Understanding,'' \textit{arXiv preprint arXiv:1810.04805}, 2018. [Online]. Available: \url{https://arxiv.org/abs/1810.04805}
+
+\bibitem{reimers2019sentencebert}
+N. Reimers and I. Gurevych, ``Sentence-BERT: Sentence Embeddings using Siamese BERT-Networks,'' in \textit{Proceedings of EMNLP-IJCNLP}, 2019, pp. 3982--3992. [Online]. Available: \url{https://aclanthology.org/D19-1410/}
+
+\bibitem{muennighoff2022mteb}
+N. Muennighoff, N. Tazi, L. Magne, and N. Reimers, ``MTEB: Massive Text Embedding Benchmark,'' \textit{arXiv preprint arXiv:2210.07316}, 2022. [Online]. Available: \url{https://arxiv.org/abs/2210.07316}
+
+\bibitem{xiao2023cpack}
+S. Xiao, Z. Liu, P. Zhang, N. Muennighoff, D. Lian, and J.-Y. Nie, ``C-Pack: Packed Resources For General Chinese Embeddings,'' \textit{arXiv preprint arXiv:2309.07597}, 2023. [Online]. Available: \url{https://arxiv.org/abs/2309.07597}
+
+\bibitem{bgecard}
+BAAI, ``bge-large-en-v1.5 Model Card,'' Hugging Face. [Online]. Available: \url{https://huggingface.co/BAAI/bge-large-en-v1.5}
+
+\bibitem{mujtaba2024fairness}
+D. F. Mujtaba and N. R. Mahapatra, ``Fairness in AI-Driven Recruitment: Challenges, Metrics, Methods, and Future Directions,'' \textit{arXiv preprint arXiv:2405.19699}, 2024. [Online]. Available: \url{https://arxiv.org/abs/2405.19699}
+
+\bibitem{kaggle_resume}
+S. Bhawal, ``Resume Dataset,'' Kaggle. [Online]. Available: \url{https://www.kaggle.com/datasets/snehaanbhawal/resume-dataset}
+
+\bibitem{kaggle_dice}
+PromptCloud, ``U.S. Technology Jobs on Dice.com,'' Kaggle. [Online]. Available: \url{https://www.kaggle.com/datasets/PromptCloudHQ/us-technology-jobs-on-dicecom}
+
+\end{thebibliography}
+
+\end{document}
